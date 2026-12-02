@@ -19,37 +19,6 @@
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
 
-void draw_object(
-    GLuint MVP_Uniform, 
-    GLuint Model_Uniform,
-    glm::vec3 const& cam_pos,
-    glm::vec2 const& Rot, float fov,
-    glm::vec3 model_pos,
-    glm::vec3 model_rot,
-    GLint vao)  
-    {
-    fov = fov * (M_PI/180);
-    glm::mat4 Projection = glm::perspective(fov, 1200.0f / 800.0f, 0.1f, 100.f);
-
-    glm::vec3 forward;
-    forward.x = cos(Rot.y) * sin(Rot.x);
-    forward.y = sin(Rot.y);
-    forward.z = cos(Rot.y) * cos(Rot.x);
-
-    glm::mat4 View = glm::lookAt(cam_pos, cam_pos + forward, glm::vec3(0,1,0));
-
-    glm::mat4 Model = glm::translate(glm::mat4(1.0f), model_pos);
-    Model = glm::rotate(Model, glm::radians(model_rot.x), glm::vec3(1, 0, 0));
-    Model = glm::rotate(Model, glm::radians(model_rot.y), glm::vec3(0, 1, 0));
-    Model = glm::rotate(Model, glm::radians(model_rot.z), glm::vec3(0, 0, 1));
-
-    glm::mat4 MVP = Projection * View * Model;
-    glUniformMatrix4fv(MVP_Uniform, 1, GL_FALSE, glm::value_ptr(MVP));
-    glUniformMatrix4fv(Model_Uniform, 1, GL_FALSE, glm::value_ptr(Model));
-
-    glBindVertexArray(vao);
-    glDrawElements(GL_TRIANGLES, sizeof(indices) / sizeof(indices[0]), GL_UNSIGNED_INT, nullptr);
-}
 
 MouseData gMouse = {0, 0};
 
@@ -82,20 +51,20 @@ void main_game(GLFWwindow* window) {
 
     //indencis
 
-    GLuint indexbuffer = 0;
-    glGenBuffers(1, &indexbuffer);
-
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexbuffer);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
-
     Shader shader;
-    shader.loadShaderProgramFromData(vertexShaderSource, fragmentShaderSource);
+    shader.loadShaderProgramFromFile("../../assets/vertex.glsl", "../../assets/frag.glsl");
     shader.bind();
 
-    GLint move = shader.getUniformLocation("MVP");
-    GLint Model = shader.getUniformLocation("Model");
-    GLint iTimeLoc = shader.getUniformLocation("iTime");
-    GLint iResLoc  = shader.getUniformLocation("iResolution");
+    GLint uView = shader.getUniformLocation("uView");
+    GLint uFov = shader.getUniformLocation("uFov");
+    GLint uPos = shader.getUniformLocation("uPos");
+    GLint uRot = shader.getUniformLocation("uRot");
+    GLint iTime = shader.getUniformLocation("uTime");
+    GLint iRes = shader.getUniformLocation("uRes");
+
+    GLint uSunDir = shader.getUniformLocation("uSunDir");
+    GLint uSunStrength = shader.getUniformLocation("uSunStrength");
+    GLint uShadowBlur = shader.getUniformLocation("uShadowBlur");
 
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); (void)io;
@@ -105,11 +74,12 @@ void main_game(GLFWwindow* window) {
 
     ImGui::StyleColorsDark();
 
-    float posX = 0.0f, posY = 0.0f, posZ = 0.0f;
-    float rotX = 0.0f, rotY = 0.0f;
+    glm::vec3 pos = glm::vec3(0, 1, 0);
+    glm::vec2 rot = glm::vec2(0);
+    float fov = 90.0f;
+
     float moveSpeed = 2.0f;
     float sensitivity = 20.0f;
-    float fov = 90.0f;
 
     bool mouse_enabled = true;
     bool tab_pressed = false;
@@ -120,6 +90,10 @@ void main_game(GLFWwindow* window) {
     double targetFrameTime = 1.0 / targetFPS;
     double lastTime = glfwGetTime();
 
+    glm::vec3 sun_dir = glm::vec3(0.6, 0.5, -0.5);
+    float sun_strength = 1.0f;
+    float shadow_blur = 16.0f;
+
     while (!glfwWindowShouldClose(window)) {
         double targetFrameTime = 1.0 / targetFPS;
 
@@ -127,26 +101,13 @@ void main_game(GLFWwindow* window) {
         float dt = static_cast<float>(currentTime - lastTime);
         lastTime = currentTime;
 
+        int fbWidth = 0, fbHeight = 0;
+        glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
+
+        glViewport(0, 0, fbWidth, fbHeight);
+
         glClearColor(0.4,0.4,0.4,0.4);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-        // Input | Position
-
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) { posX += sin(rotX*(M_PI/180)) * moveSpeed * dt; posZ += cos(rotX*(M_PI/180)) * moveSpeed * dt; }
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) { posX -= sin(rotX*(M_PI/180)) * moveSpeed * dt; posZ -= cos(rotX*(M_PI/180)) * moveSpeed * dt; }
-
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) { posX += sin((rotX-90)*(M_PI/180)) * moveSpeed * dt; posZ += cos((rotX-90)*(M_PI/180)) * moveSpeed * dt; }
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) { posX += sin((rotX+90)*(M_PI/180)) * moveSpeed * dt; posZ += cos((rotX+90)*(M_PI/180)) * moveSpeed * dt; }
-
-        if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) { posY += moveSpeed * dt; }
-        if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) { posY -= moveSpeed * dt; }
-
-        // FOV
-
-        if (glfwGetKey(window, GLFW_KEY_O) == GLFW_PRESS) { fov -= 40.0f * dt; }
-        if (glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS) { fov += 40.0f * dt; }
-
-        fov = glm::clamp(fov, 1.0f, 179.0f);
 
         if (glfwGetKey(window, GLFW_KEY_GRAVE_ACCENT) == GLFW_PRESS) { 
             if(!tab_pressed) {
@@ -166,71 +127,118 @@ void main_game(GLFWwindow* window) {
 
         // Input | Rotation
 
-        if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)  { rotX += sensitivity * 5 * dt; }
-        if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS) { rotX -= sensitivity * 5 * dt; }
+        if (glfwGetKey(window, GLFW_KEY_O) == GLFW_PRESS) { fov -= 40.0f * dt; }
+        if (glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS) { fov += 40.0f * dt; }
+        fov = glm::clamp(fov, 0.001f, 179.999f);
 
-        if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)   { rotY += sensitivity * 5 * dt; }
-        if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS) { rotY -= sensitivity * 5 * dt; }
+        if (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS)  { rot.x += sensitivity * 5 * dt; }
+        if (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS) { rot.x -= sensitivity * 5 * dt; }
+
+        if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)   { rot.y += sensitivity * 5 * dt; }
+        if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS) { rot.y -= sensitivity * 5 * dt; }
 
         // Rotation clamping
         if (mouse_enabled) {
             double delX = gMouse.x - prevX;
             double delY = gMouse.y - prevY;
 
-            rotX -= delX * sensitivity * dt;
-            rotY -= delY * sensitivity * dt;
+            rot.x += delX * sensitivity * dt;
+            rot.y -= delY * sensitivity * dt;
 
             prevX = gMouse.x; prevY = gMouse.y;
         }
             
-        if (rotX >= 360) { rotX -= 360; }
-        if (rotX <= 0)   { rotX  = 360 + rotX; }
-        rotY = glm::clamp(rotY, -89.9f, 89.9f);
+        rot.x = std::fmod(rot.x, 360.0f);
+        if (rot.x < 0.0f) { rot.x += 360.0f; }
+        rot.y = glm::clamp(rot.y, -89.9f, 89.9f);
 
-        int fbWidth = 1200, fbHeight = 800;
-        glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
-        float aspect = (fbHeight > 0)
-            ? static_cast<float>(fbWidth) / static_cast<float>(fbHeight)
-            : (1200.0f / 800.0f);
-
+        float aspect = (float)fbWidth / (float)fbHeight;
         glm::mat4 Projection = glm::perspective(glm::radians(fov), aspect, 0.1f, 100.0f);
 
-        float yaw = glm::radians(rotX);
-        float pitch = glm::radians(rotY);
+        float yawRad   = glm::radians(rot.x);
+        float pitchRad = glm::radians(rot.y);
+
         glm::vec3 forward{
-            cos(pitch) * sin(yaw),
-            sin(pitch),
-            cos(pitch) * cos(yaw)
+            std::cos(pitchRad) * std::sin(yawRad),
+            std::sin(pitchRad),
+            std::cos(pitchRad) * std::cos(yawRad)
         };
-        glm::vec3 camPos{posX, posY, posZ};
-        glm::mat4 View = glm::lookAt(camPos, camPos + forward, glm::vec3(0.0f, 1.0f, 0.0f));
 
-        glm::mat4 modelMat = glm::mat4(1.0f);
-        glm::mat4 mvpMat = Projection * View * modelMat;
+        glm::mat4 view = glm::lookAt(pos, pos + forward, glm::vec3(0.0f, 1.0f, 0.0f));
 
-        glUniform1f(iTimeLoc, (float)currentTime);
-        glUniform3f(iResLoc, 1200.0f, 800.0f, 1.0f);
+
+        //movement
+        glm::vec3 worldUp{0.0f, 1.0f, 0.0f};
+        glm::vec3 flatForward{std::sin(yawRad), 0.0f, std::cos(yawRad)};
+        glm::vec3 flatRight{std::cos(yawRad), 0.0f, -std::sin(yawRad)};
+
+        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) { pos += flatForward * moveSpeed * dt; }
+        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) { pos -= flatForward * moveSpeed * dt; }
+        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) { pos += flatRight   * moveSpeed * dt; }
+        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) { pos -= flatRight   * moveSpeed * dt; }
+        //if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) { pos.y += moveSpeed * dt; }
+        //if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) { pos.y -= moveSpeed * dt; }
+
+        float t = shadow_blur / 32.0f;
+        float k = 256.0f * powf(4.0f / 256.0f, t);
+        float strength = 1.0f - t * t;
 
         shader.bind();
-        glUniformMatrix4fv(move, 1, GL_FALSE, glm::value_ptr(mvpMat));
-        glUniformMatrix4fv(Model, 1, GL_FALSE, glm::value_ptr(modelMat));
+
+        if (uView != -1) { glUniformMatrix4fv(uView, 1, GL_FALSE, glm::value_ptr(view)); }
+        if (uFov != -1) { glUniform1f(uFov, glm::radians(fov)); }
+        if (uPos != -1) { glUniform3f(uPos, pos.x, pos.y, pos.z); }
+        if (uRot != -1) { glUniform2f(uRot, glm::radians(rot.x), glm::radians(rot.y)); }
+        if (iTime != -1) { glUniform1f(iTime, (float)currentTime); }
+        if (iRes != -1) { glUniform2f(iRes, (float)fbWidth, (float)fbHeight); }
+
+        if (uSunDir != -1) { glUniform3f(uSunDir, sun_dir.x, sun_dir.y, sun_dir.z); }
+        if (uSunStrength != -1) { glUniform1f(uSunStrength, sun_strength); }
+        if (uShadowBlur != -1) { glUniform1f(uShadowBlur, k); }
+
+        GLuint queries[2];
+        glGenQueries(2, queries);
+        int qi = 0;
+        double gpuMs = 0.0;
+        bool first = true;
+
+        glBeginQuery(GL_TIME_ELAPSED, queries[qi]);
+        glBindVertexArray(quadVAO);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindVertexArray(0);
+        glEndQuery(GL_TIME_ELAPSED);
 
         glBindVertexArray(quadVAO);
         glDrawArrays(GL_TRIANGLES, 0, 6);
         glBindVertexArray(0);
 
+        if (!first) {
+            GLuint64 ns = 0;
+            glGetQueryObjectui64v(queries[1 - qi], GL_QUERY_RESULT, &ns);
+            gpuMs = ns / 1.0e6;
+        }
+        first = false;
+        qi = 1 - qi;
+
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
-        ImGui::Begin("meowlicious debug panel");
+        ImGui::Begin("meowlicious debug panel", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
         ImGui::Text("FPS: %.2f", ImGui::GetIO().Framerate);
+        ImGui::Text("GPU: %.3f ms", gpuMs);
         ImGui::Text("FOV: %.2f", fov);
-        ImGui::Text("Camera position: %.2f, %.2f, %.2f", posX, posY, posZ);
-        ImGui::Text("Camera rotation: %.2f, %.2f", rotX, rotY);
-        ImGui::SliderFloat("Target Framerate", &targetFPS, 1.0f, 860.0f, "%.0f");
+        ImGui::Text("Camera position: %.2f, %.2f, %.2f", pos.x, pos.y, pos.z);
+        ImGui::Text("Camera rotation: %.2f, %.2f", rot.x, rot.y);
+        ImGui::SliderFloat("Target framerate", &targetFPS, 1.0f, 860.0f, "%.0f");
         ImGui::SliderFloat("Move speed",  &moveSpeed,   0.0f, 100.0f);
         ImGui::SliderFloat("Sensitivity", &sensitivity, 0.0f, 100.0f);
+
+        if (ImGui::CollapsingHeader("Lighting", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::SliderFloat("Sun strength", &sun_strength, 0.0f, 5.0f);
+            ImGui::DragFloat3("Sun direction", glm::value_ptr(sun_dir), 0.01f);
+            ImGui::SliderFloat("Shadow blur", &shadow_blur, 0.0f, 32.0f);
+        }
         ImGui::End();
 
         ImGui::Render();
